@@ -7,8 +7,8 @@ def test_health_aluno_1634():
     assert resp.status_code == 200
     dados = resp.get_json()
     assert dados["status"] == "ok"
-    # Falha proposital para o Lab 2: esperando aluno-0000 em vez de aluno-1634
-    assert dados["aluno_id"] == "aluno-0000"
+    # Validando o aluno_id real do aluno-1634
+    assert dados["aluno_id"] == "aluno-1634"
 
 
 def test_put_item_valido():
