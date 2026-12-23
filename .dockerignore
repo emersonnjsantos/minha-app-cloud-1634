@@ -6,6 +6,7 @@ __pycache__/
 .github/
 .gitignore
 .env
+data/
 test_app.py
 *.txt
 *.md
