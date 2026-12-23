@@ -1,0 +1,39 @@
+services:
+  simulador:
+    image: minha-app-cloud:1634-v3
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: simulador-1634
+    command: ["sh", "-c", "python simulador_iot.py > /app/data/ingestao_bruta_1634.jsonl && echo '[INGESTAO CONCLUIDA] sensor-1634 gravou eventos em /app/data/ingestao_bruta_1634.jsonl'"]
+    volumes:
+      - ./data:/app/data
+    environment:
+      - DATA_DIR=/app/data
+
+  consumidor:
+    image: minha-app-cloud:1634-v3
+    container_name: consumidor-1634
+    command: ["python", "consumidor.py"]
+    volumes:
+      - ./data:/app/data
+    environment:
+      - DATA_DIR=/app/data
+    depends_on:
+      simulador:
+        condition: service_completed_successfully
+
+  api:
+    image: minha-app-cloud:1634-v3
+    container_name: api-1634
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./data:/app/data
+    environment:
+      - DATA_DIR=/app/data
+      - PORT=8080
+    depends_on:
+      consumidor:
+        condition: service_completed_successfully
+    restart: unless-stopped

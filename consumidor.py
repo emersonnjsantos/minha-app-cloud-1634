@@ -40,7 +40,17 @@ def processar_pipeline(arquivo_entrada, dir_saida):
     processados = []
     duplicados_ignorados = []
     dlq_itens = []
+    acks_emitidos = 0
     total_recebidos = 0
+
+    def persistir_linha(caminho, registro):
+        with caminho.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(registro, ensure_ascii=False) + "\n")
+            f.flush()
+
+    # Limpa saidas anteriores desta execucao de lote para manter consistencia
+    arquivo_processados.write_text("", encoding="utf-8")
+    arquivo_dlq.write_text("", encoding="utf-8")
 
     linhas = Path(arquivo_entrada).read_text(encoding="utf-8").splitlines()
     for num_linha, linha in enumerate(linhas, start=1):
@@ -60,7 +70,10 @@ def processar_pipeline(arquivo_entrada, dir_saida):
                 "isolado_em": datetime.now(timezone.utc).isoformat(),
             }
             dlq_itens.append(registro_dlq)
+            persistir_linha(arquivo_dlq, registro_dlq)
+            acks_emitidos += 1
             print(f"[DLQ][linha {num_linha}] Evento invalido isolado -> {motivo}")
+            print(f"[ACK][linha {num_linha}] Confirmado apos isolamento na DLQ")
             continue
 
         valido, motivo = validar_evento(evento)
@@ -74,18 +87,29 @@ def processar_pipeline(arquivo_entrada, dir_saida):
                 "isolado_em": datetime.now(timezone.utc).isoformat(),
             }
             dlq_itens.append(registro_dlq)
+            persistir_linha(arquivo_dlq, registro_dlq)
+            acks_emitidos += 1
             print(
                 f"[DLQ][linha {num_linha}] event_id={evento.get('event_id')} "
                 f"INVALIDO isolado -> {motivo}"
+            )
+            print(
+                f"[ACK][linha {num_linha}] event_id={evento.get('event_id')} "
+                f"confirmado apos gravacao na DLQ"
             )
             continue
 
         event_id = evento["event_id"]
         if event_id in vistos:
             duplicados_ignorados.append(event_id)
+            acks_emitidos += 1
             print(
                 f"[DUPLICADO IGNORADO][linha {num_linha}] event_id={event_id} "
                 f"ja processado anteriormente (idempotencia mantida)"
+            )
+            print(
+                f"[ACK][linha {num_linha}] event_id={event_id} "
+                f"confirmado sem reprocessar (duplicado descartado)"
             )
             continue
 
@@ -94,20 +118,19 @@ def processar_pipeline(arquivo_entrada, dir_saida):
         evento_proc = dict(evento)
         evento_proc["alerta_temperatura_alta"] = alerta
         processados.append(evento_proc)
+        # Regra de confiabilidade: ACK somente DEPOIS de persistir o evento processado
+        persistir_linha(arquivo_processados, evento_proc)
+        acks_emitidos += 1
         tag_alerta = " | ALERTA_TEMP_ALTA" if alerta else ""
         print(
             f"[PROCESSADO][linha {num_linha}] event_id={event_id} "
             f"device_id={evento['device_id']} temp={evento['temperatura_c']}C "
             f"umid={evento['umidade_pct']}%{tag_alerta}"
         )
-
-    with arquivo_processados.open("w", encoding="utf-8") as f:
-        for item in processados:
-            f.write(json.dumps(item, ensure_ascii=False) + "\n")
-
-    with arquivo_dlq.open("w", encoding="utf-8") as f:
-        for item in dlq_itens:
-            f.write(json.dumps(item, ensure_ascii=False) + "\n")
+        print(
+            f"[ACK][linha {num_linha}] event_id={event_id} "
+            f"confirmado APOS persistencia em processados_1634.jsonl"
+        )
 
     temps = [e["temperatura_c"] for e in processados]
     umids = [e["umidade_pct"] for e in processados]
@@ -120,6 +143,7 @@ def processar_pipeline(arquivo_entrada, dir_saida):
         "total_processados_unicos": len(processados),
         "total_duplicados_ignorados": len(duplicados_ignorados),
         "total_invalidos_dlq": len(dlq_itens),
+        "acks_emitidos": acks_emitidos,
         "temperatura_media_c": round(sum(temps) / len(temps), 2) if temps else None,
         "temperatura_min_c": min(temps) if temps else None,
         "temperatura_max_c": max(temps) if temps else None,
@@ -141,6 +165,7 @@ def processar_pipeline(arquivo_entrada, dir_saida):
         f"processados_unicos={resumo['total_processados_unicos']} | "
         f"duplicados_ignorados={resumo['total_duplicados_ignorados']} | "
         f"invalidos_dlq={resumo['total_invalidos_dlq']} | "
+        f"acks_emitidos={resumo['acks_emitidos']} | "
         f"temp_media={resumo['temperatura_media_c']}C | "
         f"umid_media={resumo['umidade_media_pct']}% | "
         f"alertas={resumo['alertas_temperatura_alta']}"

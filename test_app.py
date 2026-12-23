@@ -42,6 +42,7 @@ def test_pipeline_iot_idempotente_e_dlq(tmp_path, monkeypatch):
     assert resumo["total_processados_unicos"] == 5
     assert resumo["total_duplicados_ignorados"] == 1
     assert resumo["total_invalidos_dlq"] == 1
+    assert resumo["acks_emitidos"] == 7
 
     monkeypatch.setattr(app_module, "DATA_DIR", tmp_path)
     client = app_module.app.test_client()
